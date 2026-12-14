@@ -1,0 +1,19 @@
+@echo off
+echo Stopping any running emulator...
+"%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe" -s emulator-5554 emu kill 2>nul
+timeout /t 2 /nobreak >nul
+
+echo Configuring emulator window scale and position...
+powershell -NoProfile -Command "$ini = \"$env:USERPROFILE\.android\avd\nexsales_api34.avd\emulator-user.ini\"; if (Test-Path $ini) { (Get-Content $ini) -replace 'window\.x = .*','window.x = 550' -replace 'window\.y = .*','window.y = 40' -replace 'window\.scale = .*','window.scale = 0.34' | Set-Content $ini }"
+
+echo Starting Android Emulator (nexsales_api34)...
+start "" "%LOCALAPPDATA%\Android\Sdk\emulator\emulator.exe" -avd nexsales_api34 -gpu host -no-snapshot-load
+
+echo Waiting for emulator window to center on screen...
+powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; Add-Type 'using System; using System.Runtime.InteropServices; public class Win32 { [DllImport(\"user32.dll\")] public static extern bool GetWindowRect(IntPtr h, out RECT r); [DllImport(\"user32.dll\")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int h2, bool r); public struct RECT { public int L,T,R,B; } }'; for ($i=0; $i -lt 30; $i++) { $p = Get-Process -Name 'qemu-system-x86_64' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1; if ($p) { $r = New-Object Win32+RECT; [Win32]::GetWindowRect($p.MainWindowHandle, [ref]$r) | Out-Null; $w = $r.R - $r.L; $h = $r.B - $r.T; if ($w -gt 100 -and $h -gt 100) { $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea; $x = [Math]::Max(0, [int](($wa.Width - $w) / 2)); $y = [Math]::Max(20, [int](($wa.Height - $h) / 2)); [Win32]::MoveWindow($p.MainWindowHandle, $x, $y, $w, $h, $true) | Out-Null; break } }; Start-Sleep -Milliseconds 500 }"
+
+echo Waiting for Android device...
+"%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe" wait-for-device
+timeout /t 4 /nobreak >nul
+echo Launching NexSales Mobile App...
+"%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe" -s emulator-5554 shell am start -n com.nexsales.nexsales_mobile/.MainActivity
