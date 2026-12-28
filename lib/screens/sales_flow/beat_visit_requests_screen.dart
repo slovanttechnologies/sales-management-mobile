@@ -22,6 +22,8 @@ class BeatVisitRequestsScreen extends StatefulWidget {
 class _BeatVisitRequestsScreenState extends State<BeatVisitRequestsScreen> {
   final _statuses = ['All', 'Pending', 'Approved', 'In Progress', 'Completed', 'Rejected', 'Cancelled'];
   String _selectedStatus = 'All';
+  DateTime _selectedMonth = DateTime(DateTime.now().year, DateTime.now().month);
+  bool _allMonths = false;
   List<Map<String, dynamic>> _requests = [];
   bool _loading = true;
   int? _busyRequestId;
@@ -48,7 +50,11 @@ class _BeatVisitRequestsScreenState extends State<BeatVisitRequestsScreen> {
       _error = null;
     });
     try {
-      final list = await context.read<SalesFlowService>().getMyRequests(status: _selectedStatus);
+      final monthParam = _allMonths ? null : DateFormat('yyyy-MM').format(_selectedMonth);
+      final list = await context.read<SalesFlowService>().getMyRequests(
+            status: _selectedStatus,
+            month: monthParam,
+          );
       if (mounted) setState(() => _requests = list);
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
@@ -430,8 +436,94 @@ class _BeatVisitRequestsScreenState extends State<BeatVisitRequestsScreen> {
       ),
       body: Column(
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+            child: Row(
+              children: [
+                IconButton(
+                  tooltip: 'Previous Month',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () {
+                    setState(() {
+                      _allMonths = false;
+                      _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month - 1);
+                    });
+                    _load();
+                  },
+                  icon: const Icon(Icons.chevron_left_rounded),
+                ),
+                Expanded(
+                  child: GestureDetector(
+                    onTap: () {
+                      setState(() {
+                        _allMonths = false;
+                        _selectedMonth = DateTime(DateTime.now().year, DateTime.now().month);
+                      });
+                      _load();
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: !_allMonths
+                            ? NexColors.primary.withValues(alpha: 0.14)
+                            : Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: !_allMonths
+                              ? NexColors.primary.withValues(alpha: 0.45)
+                              : Theme.of(context).dividerColor,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.calendar_month_outlined,
+                            size: 15,
+                            color: !_allMonths ? NexColors.primary : null,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            _allMonths
+                                ? 'All Months'
+                                : DateFormat('MMMM yyyy').format(_selectedMonth),
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: !_allMonths ? NexColors.primary : null,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Next Month',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () {
+                    setState(() {
+                      _allMonths = false;
+                      _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month + 1);
+                    });
+                    _load();
+                  },
+                  icon: const Icon(Icons.chevron_right_rounded),
+                ),
+                const SizedBox(width: 4),
+                ChoiceChip(
+                  label: const Text('All'),
+                  selected: _allMonths,
+                  onSelected: (sel) {
+                    setState(() => _allMonths = sel);
+                    _load();
+                  },
+                ),
+              ],
+            ),
+          ),
           SizedBox(
-            height: 48,
+            height: 46,
             child: ListView.separated(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               scrollDirection: Axis.horizontal,
@@ -524,11 +616,48 @@ class _BeatVisitRequestsScreenState extends State<BeatVisitRequestsScreen> {
                                           const SizedBox(height: 6),
                                           Text('Cancelled: ${r['cancellation_reason']}', style: const TextStyle(fontSize: 12, color: NexColors.danger)),
                                         ],
+                                        if (st == 'Approved' && r['can_start_visit'] != true) ...[
+                                          const SizedBox(height: 8),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                            decoration: BoxDecoration(
+                                              color: (r['already_visited_today'] == true ? NexColors.success : NexColors.warning).withValues(alpha: 0.12),
+                                              borderRadius: BorderRadius.circular(8),
+                                              border: Border.all(
+                                                color: (r['already_visited_today'] == true ? NexColors.success : NexColors.warning).withValues(alpha: 0.35),
+                                              ),
+                                            ),
+                                            child: Row(
+                                              children: [
+                                                Icon(
+                                                  r['already_visited_today'] == true
+                                                      ? Icons.check_circle_outline
+                                                      : Icons.event_available_outlined,
+                                                  size: 15,
+                                                  color: r['already_visited_today'] == true ? NexColors.success : NexColors.warning,
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Expanded(
+                                                  child: Text(
+                                                    r['already_visited_today'] == true
+                                                        ? 'Beat already completed today'
+                                                        : 'Scheduled for $visitDate — Start Visit is enabled on visit date only',
+                                                    style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      fontWeight: FontWeight.w600,
+                                                      color: r['already_visited_today'] == true ? NexColors.success : NexColors.warning,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
                                         if (st == 'Approved' || st == 'Pending' || st == 'In Progress') ...[
                                           const SizedBox(height: 12),
                                           Row(
                                             children: [
-                                              if (st == 'Approved')
+                                              if (st == 'Approved' && r['can_start_visit'] == true)
                                                 Expanded(
                                                   child: ElevatedButton.icon(
                                                     onPressed: isCardBusy ? null : () => _startVisit(r),
@@ -562,7 +691,7 @@ class _BeatVisitRequestsScreenState extends State<BeatVisitRequestsScreen> {
                                                   ),
                                                 ),
                                               if (st == 'Approved' || st == 'Pending') ...[
-                                                if (st == 'Approved') const SizedBox(width: 8),
+                                                if (st == 'Approved' && r['can_start_visit'] == true) const SizedBox(width: 8),
                                                 Expanded(
                                                   child: OutlinedButton(
                                                     onPressed: isCardBusy ? null : () => _cancelVisit(r),

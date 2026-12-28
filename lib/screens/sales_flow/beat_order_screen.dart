@@ -83,14 +83,16 @@ class _BeatOrderScreenState extends State<BeatOrderScreen> {
 
   double get _grandTotal => _subtotal - _discount + _tax;
 
+  int get _totalQty => _qty.values.fold(0, (sum, q) => sum + q);
+
   Future<void> _submitOrder() async {
     final items = _qty.entries
         .where((e) => e.value > 0)
         .map((e) => {'product_id': e.key, 'quantity': e.value})
         .toList();
-    if (items.isEmpty) {
+    if (items.isEmpty || _totalQty <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please add at least one product.')),
+        const SnackBar(content: Text('Please select quantity >= 1 for at least one product.')),
       );
       return;
     }
@@ -186,7 +188,7 @@ class _BeatOrderScreenState extends State<BeatOrderScreen> {
               ]),
               const SizedBox(height: 10),
               ElevatedButton(
-                onPressed: _submitting || _grandTotal <= 0 ? null : _submitOrder,
+                onPressed: _submitting || _totalQty <= 0 || _grandTotal <= 0 ? null : _submitOrder,
                 style: ElevatedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                 child: _submitting
                     ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))

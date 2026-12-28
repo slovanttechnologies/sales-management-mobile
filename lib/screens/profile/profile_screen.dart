@@ -1,20 +1,19 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:provider/provider.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/dashboard_provider.dart';
-import '../../providers/theme_provider.dart';
 import '../../services/auth_service.dart';
 import '../../services/storage_service.dart';
-import '../../services/sync_service.dart';
 import '../attendance/attendance_screen.dart';
 import '../beats/nearby_retailers_screen.dart';
 import '../expenses/expenses_screen.dart';
-import '../travel/travel_hub_screen.dart';
 import '../leaves/leaves_screen.dart';
 import '../targets/targets_screen.dart';
+import '../travel/travel_hub_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -24,9 +23,11 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  int _pendingSyncCount = 0;
-  bool _syncing = false;
+  final ImagePicker _picker = ImagePicker();
   bool _biometricEnabled = false;
+  bool _uploadingAvatar = false;
+  bool _avatarLoadFailed = false;
+  String? _avatarBaseOrigin;
 
   @override
   void initState() {
@@ -36,38 +37,85 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _loadPrefs() async {
     final storage = context.read<StorageService>();
-    final syncSvc = context.read<SyncService>();
     final bio = await storage.isBiometricEnabled();
-    final pending = await syncSvc.getPendingCount();
+    final baseUrl = await storage.getBaseUrl();
+    final origin = baseUrl.replaceFirst(RegExp(r'/api(/mobile|/v1/employee)?/?$'), '');
     if (mounted) {
       setState(() {
         _biometricEnabled = bio;
-        _pendingSyncCount = pending;
+        _avatarBaseOrigin = origin;
       });
     }
   }
 
-  Future<void> _syncNow() async {
-    setState(() => _syncing = true);
+  String? _resolveAvatarUrl(String? rawPath) {
+    if (rawPath == null || rawPath.trim().isEmpty) return null;
+    if (rawPath.startsWith('http://') || rawPath.startsWith('https://')) {
+      return rawPath;
+    }
+    if (_avatarBaseOrigin == null) return null;
+    final clean = rawPath.startsWith('/') ? rawPath : '/$rawPath';
+    return '$_avatarBaseOrigin$clean';
+  }
+
+  Future<void> _pickAndUploadAvatar() async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Choose from Gallery'),
+              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+            ),
+            ListTile(
+              leading: const Icon(Icons.camera_alt_outlined),
+              title: const Text('Take Photo'),
+              onTap: () => Navigator.pop(ctx, ImageSource.camera),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (source == null || !mounted) return;
+
     try {
-      await context.read<SyncService>().syncNow();
-      await _loadPrefs();
+      final picked = await _picker.pickImage(
+        source: source,
+        maxWidth: 900,
+        maxHeight: 900,
+        imageQuality: 85,
+      );
+      if (picked == null || !mounted) return;
+
+      setState(() => _uploadingAvatar = true);
+      final auth = context.read<AuthProvider>();
+      final ok = await auth.uploadAvatar(picked.path);
       if (mounted) {
+        if (ok) _avatarLoadFailed = false;
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Offline queue synced successfully'),
-            backgroundColor: NexColors.success,
+          SnackBar(
+            content: Text(
+              ok
+                  ? 'Profile photo updated'
+                  : (auth.error ?? 'Failed to upload profile photo'),
+            ),
+            backgroundColor: ok ? NexColors.success : NexColors.danger,
           ),
         );
       }
-    } on ApiException catch (e) {
+    } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.message), backgroundColor: NexColors.danger),
+          SnackBar(
+            content: Text('Could not select image: $e'),
+            backgroundColor: NexColors.danger,
+          ),
         );
       }
     } finally {
-      if (mounted) setState(() => _syncing = false);
+      if (mounted) setState(() => _uploadingAvatar = false);
     }
   }
 
@@ -242,157 +290,229 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Future<void> _showServerConfigDialog(BuildContext context) async {
-    final storage = context.read<StorageService>();
-    final current = await storage.getBaseUrl();
-    final ctrl = TextEditingController(text: current);
-    if (!context.mounted) return;
-    await showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('API Server URL'),
-        content: TextField(
-          controller: ctrl,
-          decoration: const InputDecoration(labelText: 'Base URL'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              if (ctrl.text.trim().isNotEmpty) {
-                await storage.setBaseUrl(ctrl.text.trim());
-              }
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            style: ElevatedButton.styleFrom(minimumSize: const Size(90, 40)),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final auth = context.watch<AuthProvider>();
-    final themeProvider = context.watch<ThemeProvider>();
     final emp = auth.employee;
     final user = auth.user;
 
-    final displayName = emp?.fullName ?? user?.name ?? 'Employee';
+    final displayName = emp?.fullName.isNotEmpty == true
+        ? emp!.fullName
+        : (user?.name ?? 'Field Executive');
     final initials = displayName
         .split(' ')
         .where((e) => e.isNotEmpty)
         .take(2)
         .map((e) => e[0].toUpperCase())
         .join();
+    final rawAvatarUrl = _resolveAvatarUrl(emp?.profileImage);
+    final avatarUrl = _avatarLoadFailed ? null : rawAvatarUrl;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Profile & Settings')),
+      appBar: AppBar(
+        title: const Text('My Profile'),
+        actions: [
+          IconButton(
+            tooltip: 'Edit Profile',
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: () => _showEditProfileDialog(context),
+          ),
+        ],
+      ),
       body: RefreshIndicator(
-        onRefresh: _loadPrefs,
+        onRefresh: () async {
+          await Future.wait([
+            _loadPrefs(),
+            context.read<AuthProvider>().refreshProfile(),
+          ]);
+        },
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 28,
-                      backgroundColor: NexColors.primary.withValues(alpha: 0.16),
-                      child: Text(
-                        initials.isEmpty ? 'E' : initials,
-                        style: const TextStyle(
-                          color: NexColors.primary,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 18,
+            // Hero Profile Card with Avatar Upload
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                gradient: LinearGradient(
+                  colors: [
+                    theme.colorScheme.primary.withValues(alpha: 0.22),
+                    NexColors.info.withValues(alpha: 0.08),
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                border: Border.all(
+                  color: theme.colorScheme.primary.withValues(alpha: 0.3),
+                ),
+              ),
+              child: Column(
+                children: [
+                  Stack(
+                    alignment: Alignment.bottomRight,
+                    children: [
+                      GestureDetector(
+                        onTap: _uploadingAvatar ? null : _pickAndUploadAvatar,
+                        child: Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: theme.colorScheme.primary,
+                              width: 2,
+                            ),
+                          ),
+                          child: CircleAvatar(
+                            radius: 42,
+                            backgroundColor:
+                                theme.colorScheme.primary.withValues(alpha: 0.16),
+                            backgroundImage: avatarUrl != null
+                                ? NetworkImage(avatarUrl)
+                                : null,
+                            onBackgroundImageError: avatarUrl != null
+                                ? (_, __) {
+                                    if (mounted) {
+                                      setState(() => _avatarLoadFailed = true);
+                                    }
+                                  }
+                                : null,
+                            child: _uploadingAvatar
+                                ? const CircularProgressIndicator(strokeWidth: 2.5)
+                                : avatarUrl == null
+                                    ? Text(
+                                        initials.isEmpty ? 'E' : initials,
+                                        style: TextStyle(
+                                          color: theme.colorScheme.primary,
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 24,
+                                        ),
+                                      )
+                                    : null,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            displayName,
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${emp?.employeeCode ?? user?.username ?? ''} • ${emp?.designation ?? user?.role ?? ''}',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurface
-                                  .withValues(alpha: 0.65),
-                            ),
-                          ),
-                          if (emp?.branch != null) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              emp!.branch!,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: NexColors.primary,
+                      Positioned(
+                        right: 0,
+                        bottom: 0,
+                        child: InkWell(
+                          onTap: _uploadingAvatar ? null : _pickAndUploadAvatar,
+                          child: Container(
+                            padding: const EdgeInsets.all(7),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.primary,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: theme.scaffoldBackgroundColor,
+                                width: 2,
                               ),
                             ),
-                          ],
-                        ],
+                            child: const Icon(
+                              Icons.camera_alt_rounded,
+                              size: 16,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
                       ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    displayName,
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
                     ),
-                    IconButton(
-                      tooltip: 'Edit Profile',
-                      icon: const Icon(Icons.edit_outlined),
-                      onPressed: () => _showEditProfileDialog(context),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${emp?.designation?.isNotEmpty == true ? emp!.designation : (user?.role ?? 'Sales Officer')} • ${emp?.employeeCode ?? user?.username ?? ''}',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.72),
                     ),
-                  ],
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      if (emp?.branch != null && emp!.branch!.isNotEmpty)
+                        _ProfileChip(
+                          icon: Icons.apartment_rounded,
+                          label: emp.branch!,
+                        ),
+                      if (emp?.phone != null && emp!.phone.isNotEmpty)
+                        _ProfileChip(
+                          icon: Icons.phone_outlined,
+                          label: emp.phone,
+                        ),
+                      if ((emp?.email ?? user?.email ?? '').isNotEmpty)
+                        _ProfileChip(
+                          icon: Icons.email_outlined,
+                          label: emp?.email ?? user?.email ?? '',
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 18),
+            Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 8),
+              child: Text(
+                'FIELD WORKSPACE',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.8,
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
                 ),
               ),
             ),
-            const SizedBox(height: 16),
             Card(
               child: Column(
                 children: [
-                  ListTile(
-                    leading: const Icon(Icons.track_changes_rounded),
-                    title: const Text('Targets & Performance'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
+                  _NavTile(
+                    icon: Icons.track_changes_rounded,
+                    color: NexColors.info,
+                    title: 'Targets & Performance',
+                    subtitle: 'Monthly sales quotas and achievement progress',
                     onTap: () => Navigator.push(
                       context,
                       MaterialPageRoute(builder: (_) => const TargetsScreen()),
                     ),
                   ),
                   const Divider(),
-                  ListTile(
-                    leading: const Icon(Icons.account_balance_wallet_outlined),
-                    title: const Text('Expense Claims'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const ExpensesScreen()),
-                    ),
-                  ),
-                  const Divider(),
-                  ListTile(
-                    leading: const Icon(Icons.flight_takeoff_outlined),
-                    title: const Text('Travel & Allowance'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
+                  _NavTile(
+                    icon: Icons.flight_takeoff_outlined,
+                    color: NexColors.primary,
+                    title: 'Travel & Allowance',
+                    subtitle: 'Local KM allowance & business travel claims',
                     onTap: () => Navigator.push(
                       context,
                       MaterialPageRoute(builder: (_) => const TravelHubScreen()),
                     ),
                   ),
                   const Divider(),
-                  ListTile(
-                    leading: const Icon(Icons.near_me_outlined),
-                    title: const Text('Nearby Retailers'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
+                  _NavTile(
+                    icon: Icons.account_balance_wallet_outlined,
+                    color: NexColors.success,
+                    title: 'Expense Claims',
+                    subtitle: 'Submit receipts and track reimbursements',
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const ExpensesScreen()),
+                    ),
+                  ),
+                  const Divider(),
+                  _NavTile(
+                    icon: Icons.near_me_outlined,
+                    color: NexColors.warning,
+                    title: 'Nearby Retailers',
+                    subtitle: 'Location-sorted stores in your beat',
                     onTap: () => Navigator.push(
                       context,
                       MaterialPageRoute(
@@ -401,53 +521,50 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ),
                   const Divider(),
-                  ListTile(
-                    leading: const Icon(Icons.access_time_rounded),
-                    title: const Text('Attendance & Corrections'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
+                  _NavTile(
+                    icon: Icons.access_time_rounded,
+                    color: NexColors.info,
+                    title: 'Attendance & Corrections',
+                    subtitle: 'Daily check-in logs & regularization',
                     onTap: () => Navigator.push(
                       context,
-                      MaterialPageRoute(
-                          builder: (_) => const AttendanceScreen()),
+                      MaterialPageRoute(builder: (_) => const AttendanceScreen()),
                     ),
                   ),
                   const Divider(),
-                  ListTile(
-                    leading: const Icon(Icons.event_note_rounded),
-                    title: const Text('Leave Requests'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
+                  _NavTile(
+                    icon: Icons.event_note_rounded,
+                    color: NexColors.primary,
+                    title: 'Leave Requests',
+                    subtitle: 'Apply for leave and track approval status',
                     onTap: () => Navigator.push(
                       context,
                       MaterialPageRoute(builder: (_) => const LeavesScreen()),
                     ),
                   ),
-                  const Divider(),
-                  ListTile(
-                    leading: const Icon(Icons.sync_rounded),
-                    title: const Text('Offline Sync Queue'),
-                    subtitle: Text('$_pendingSyncCount pending items'),
-                    trailing: TextButton(
-                      onPressed: _syncing ? null : _syncNow,
-                      child: Text(_syncing ? 'Syncing...' : 'Sync Now'),
-                    ),
-                  ),
                 ],
               ),
             ),
-            const SizedBox(height: 16),
+
+            const SizedBox(height: 18),
+            Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 8),
+              child: Text(
+                'SECURITY & ACCOUNT',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.8,
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
+                ),
+              ),
+            ),
             Card(
               child: Column(
                 children: [
                   SwitchListTile(
-                    secondary: const Icon(Icons.dark_mode_outlined),
-                    title: const Text('Dark Theme'),
-                    value: themeProvider.isDark,
-                    onChanged: (_) => themeProvider.toggleTheme(),
-                  ),
-                  const Divider(),
-                  SwitchListTile(
                     secondary: const Icon(Icons.fingerprint_rounded),
                     title: const Text('Biometric Unlock'),
+                    subtitle: const Text('Protect app access with fingerprint or face ID'),
                     value: _biometricEnabled,
                     onChanged: _toggleBiometric,
                   ),
@@ -458,17 +575,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: () => _showChangePasswordDialog(context),
                   ),
-                  const Divider(),
-                  ListTile(
-                    leading: const Icon(Icons.dns_outlined),
-                    title: const Text('API Server Configuration'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => _showServerConfigDialog(context),
-                  ),
                 ],
               ),
             ),
-            const SizedBox(height: 20),
+
+            const SizedBox(height: 22),
             OutlinedButton.icon(
               onPressed: () async {
                 context.read<DashboardProvider>().reset();
@@ -482,9 +593,75 @@ class _ProfileScreenState extends State<ProfileScreen> {
               icon: const Icon(Icons.logout_rounded),
               label: const Text('Sign Out'),
             ),
+            const SizedBox(height: 16),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _ProfileChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+
+  const _ProfileChip({required this.icon, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: theme.dividerColor),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: theme.colorScheme.primary),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NavTile extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _NavTile({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Icon(icon, color: color, size: 20),
+      ),
+      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5)),
+      subtitle: Text(subtitle, style: const TextStyle(fontSize: 11.5)),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: onTap,
     );
   }
 }

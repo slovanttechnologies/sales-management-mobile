@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/network/api_exception.dart';
@@ -33,6 +34,7 @@ class _ActiveBeatScreenState extends State<ActiveBeatScreen> {
   bool _loading = true;
   bool _completing = false;
   String? _error;
+  Timer? _searchDebounce;
 
   @override
   void initState() {
@@ -40,20 +42,31 @@ class _ActiveBeatScreenState extends State<ActiveBeatScreen> {
     _initAndLoad();
   }
 
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    super.dispose();
+  }
+
   Future<void> _initAndLoad() async {
     try {
-      final pos = await LocationHelper.getCurrentLocation();
+      final pos = await LocationHelper.getCurrentLocation()
+          .timeout(const Duration(milliseconds: 1200));
       _lat = pos.latitude;
       _lng = pos.longitude;
     } catch (_) {}
-    await _load();
+    if (mounted) {
+      await _load();
+    }
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _load({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final res = await context.read<SalesFlowService>().getBeatRetailers(
             widget.requestId,
@@ -289,7 +302,10 @@ class _ActiveBeatScreenState extends State<ActiveBeatScreen> {
               ),
               onChanged: (v) {
                 _search = v;
-                _load();
+                _searchDebounce?.cancel();
+                _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+                  if (mounted) _load(silent: true);
+                });
               },
             ),
           ),

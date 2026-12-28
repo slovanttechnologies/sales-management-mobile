@@ -27,11 +27,16 @@ class OrderItemModel {
       productName: prod is Map
           ? (prod['name'] ?? '').toString()
           : (json['product_name'] ?? 'Product #${json['product_id']}').toString(),
-      quantity: _toInt(json['quantity']),
+      quantity: _toInt(json['quantity'] ?? json['ordered_quantity']),
       unitPrice: _toDouble(json['unit_price'] ?? json['price']),
       taxAmount: _toDouble(json['tax_amount']),
       discountAmount: _toDouble(json['discount_amount']),
-      totalAmount: _toDouble(json['total_amount'] ?? json['line_total']),
+      totalAmount: _toDouble(
+        json['total_amount'] ??
+            json['total_price'] ??
+            json['total'] ??
+            json['line_total'],
+      ),
     );
   }
 }
@@ -95,8 +100,11 @@ class OrderModel {
   }
 }
 
-int _toInt(dynamic v) =>
-    v is int ? v : (v is num ? v.toInt() : int.tryParse('$v') ?? 0);
+int _toInt(dynamic v) => v is int
+    ? v
+    : (v is num
+        ? v.round()
+        : int.tryParse('$v') ?? double.tryParse('$v')?.round() ?? 0);
 
 double _toDouble(dynamic v) =>
     v is double ? v : (v is num ? v.toDouble() : double.tryParse('$v') ?? 0.0);

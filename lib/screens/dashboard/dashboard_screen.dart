@@ -7,6 +7,7 @@ import '../../core/utils/location_helper.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/dashboard_provider.dart';
 import '../../services/attendance_service.dart';
+import '../../services/sync_service.dart';
 import '../../widgets/error_view.dart';
 import '../../widgets/skeleton_loader.dart';
 import '../../widgets/kpi_card.dart';
@@ -30,6 +31,48 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   bool _attendanceLoading = false;
+  int _pendingSyncCount = 0;
+  bool _syncingQueue = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshSyncCount();
+  }
+
+  Future<void> _refreshSyncCount() async {
+    try {
+      final count = await context.read<SyncService>().getPendingCount();
+      if (mounted) setState(() => _pendingSyncCount = count);
+    } catch (_) {}
+  }
+
+  Future<void> _syncNow() async {
+    setState(() => _syncingQueue = true);
+    try {
+      await context.read<SyncService>().syncNow();
+      await _refreshSyncCount();
+      if (mounted) {
+        await context.read<DashboardProvider>().loadDashboard();
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Offline queue synced successfully'),
+            backgroundColor: NexColors.success,
+          ),
+        );
+      }
+    } on ApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.message), backgroundColor: NexColors.danger),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _syncingQueue = false);
+    }
+  }
 
   Future<void> _handleAttendanceToggle(bool isCheckedIn) async {
     setState(() => _attendanceLoading = true);
@@ -168,7 +211,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
               : 0.0;
 
           return RefreshIndicator(
-            onRefresh: () => dash.loadDashboard(),
+            onRefresh: () async {
+              await Future.wait([
+                dash.loadDashboard(),
+                _refreshSyncCount(),
+              ]);
+            },
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
@@ -404,6 +452,237 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       onTap: () => widget.onNavigateTab(2),
                     ),
                   ],
+                ),
+
+                const SizedBox(height: 14),
+
+                // Daily Performance & Target Achievement Card
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(
+                                  Icons.track_changes_rounded,
+                                  size: 20,
+                                  color: NexColors.primary,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  'Daily Performance & Targets',
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            TextButton(
+                              onPressed: () {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => const TargetsScreen(),
+                                  ),
+                                );
+                              },
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              child: const Text('View All'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: NexColors.info.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Today Visits',
+                                      style: theme.textTheme.bodySmall,
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${data.retailersVisitedToday}',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 16,
+                                        color: NexColors.info,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: NexColors.primary.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Today Orders',
+                                      style: theme.textTheme.bodySmall,
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${data.todayOrdersCount}',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 16,
+                                        color: NexColors.primary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: NexColors.success.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Today Value',
+                                      style: theme.textTheme.bodySmall,
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      Formatters.compactCurrency(data.todaySalesAmount),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 15,
+                                        color: NexColors.success,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (data.targetAchievements.isNotEmpty) ...[
+                          const SizedBox(height: 14),
+                          ...data.targetAchievements.take(3).map((item) {
+                            final pct = (item.percentage / 100).clamp(0.0, 1.0);
+                            final isInr = item.unit.toUpperCase() == 'INR';
+                            final achievedStr = isInr
+                                ? Formatters.compactCurrency(item.achieved)
+                                : item.achieved.toStringAsFixed(0);
+                            final targetStr = isInr
+                                ? Formatters.compactCurrency(item.target)
+                                : item.target.toStringAsFixed(0);
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        item.targetType,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      Text(
+                                        '$achievedStr / $targetStr (${item.percentage}%)',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: item.percentage >= 80
+                                              ? NexColors.success
+                                              : NexColors.primary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 5),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(5),
+                                    child: LinearProgressIndicator(
+                                      value: pct,
+                                      minHeight: 6,
+                                      backgroundColor: theme
+                                          .colorScheme.primary
+                                          .withValues(alpha: 0.14),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 14),
+
+                // Offline Sync Queue Card (on Dashboard)
+                Card(
+                  child: ListTile(
+                    leading: Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: (_pendingSyncCount > 0
+                                ? NexColors.warning
+                                : NexColors.success)
+                            .withValues(alpha: 0.14),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.sync_rounded,
+                        color: _pendingSyncCount > 0
+                            ? NexColors.warning
+                            : NexColors.success,
+                        size: 20,
+                      ),
+                    ),
+                    title: const Text(
+                      'Offline Sync Queue',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+                    ),
+                    subtitle: Text(
+                      _pendingSyncCount == 0
+                          ? 'All field orders & visits are synced'
+                          : '$_pendingSyncCount pending item(s) waiting to sync',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    trailing: TextButton(
+                      onPressed: _syncingQueue ? null : _syncNow,
+                      child: Text(_syncingQueue ? 'Syncing...' : 'Sync Now'),
+                    ),
+                  ),
                 ),
 
                 const SizedBox(height: 18),

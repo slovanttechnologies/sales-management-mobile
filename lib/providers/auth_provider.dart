@@ -102,6 +102,25 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  Future<bool> uploadAvatar(String filePath) async {
+    _isLoading = true;
+    _error = null;
+    notifyListeners();
+    try {
+      _employee = await _authService.uploadProfilePhoto(filePath);
+      return true;
+    } on ApiException catch (e) {
+      _error = e.message;
+      return false;
+    } catch (e) {
+      _error = 'Failed to upload profile photo';
+      return false;
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> logout() async {
     await _authService.logout();
     _user = null;

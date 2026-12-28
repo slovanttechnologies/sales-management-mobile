@@ -70,6 +70,15 @@ class AuthService {
     return EmployeeModel.fromJson(empMap);
   }
 
+  Future<EmployeeModel> uploadProfilePhoto(String filePath) async {
+    await _api.uploadFile(
+      ApiConstants.profileAvatar,
+      filePath,
+      fieldName: 'avatar',
+    );
+    return getProfile();
+  }
+
   Future<void> changePassword({
     required String currentPassword,
     required String newPassword,

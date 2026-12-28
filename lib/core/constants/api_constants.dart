@@ -8,6 +8,7 @@ class ApiConstants {
   static const String logout = '/logout';
   static const String me = '/me';
   static const String profile = '/profile';
+  static const String profileAvatar = '/profile/avatar';
   static const String changePassword = '/change-password';
 
   // Dashboard

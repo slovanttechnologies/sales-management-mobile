@@ -67,6 +67,7 @@ class _LeavesScreenState extends State<LeavesScreen> {
     bool isHalfDay = false;
     final reasonCtrl = TextEditingController();
     bool submitting = false;
+    String? sheetError;
 
     await showModalBottomSheet(
       context: context,
@@ -122,6 +123,7 @@ class _LeavesScreenState extends State<LeavesScreen> {
                           );
                           if (picked != null) {
                             setModalState(() {
+                              sheetError = null;
                               fromDate = picked;
                               if (toDate.isBefore(fromDate)) {
                                 toDate = fromDate;
@@ -145,7 +147,10 @@ class _LeavesScreenState extends State<LeavesScreen> {
                                 DateTime.now().add(const Duration(days: 365)),
                           );
                           if (picked != null) {
-                            setModalState(() => toDate = picked);
+                            setModalState(() {
+                              sheetError = null;
+                              toDate = picked;
+                            });
                           }
                         },
                       ),
@@ -166,21 +171,55 @@ class _LeavesScreenState extends State<LeavesScreen> {
                     hintText: 'Minimum 3 characters',
                   ),
                 ),
+                if (sheetError != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: NexColors.danger.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: NexColors.danger.withValues(alpha: 0.5),
+                      ),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.error_outline_rounded,
+                          color: NexColors.danger,
+                          size: 18,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            sheetError!,
+                            style: const TextStyle(
+                              color: NexColors.danger,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 16),
                 ElevatedButton(
                   onPressed: submitting
                       ? null
                       : () async {
                           if (reasonCtrl.text.trim().length < 3) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content:
-                                    Text('Reason must be at least 3 characters'),
-                              ),
-                            );
+                            setModalState(() {
+                              sheetError = 'Reason must be at least 3 characters.';
+                            });
                             return;
                           }
-                          setModalState(() => submitting = true);
+                          setModalState(() {
+                            submitting = true;
+                            sheetError = null;
+                          });
                           try {
                             await context.read<LeaveService>().applyLeave(
                                   leaveTypeId: selectedTypeId,
@@ -190,20 +229,41 @@ class _LeavesScreenState extends State<LeavesScreen> {
                                   reason: reasonCtrl.text.trim(),
                                 );
                             if (ctx.mounted) Navigator.pop(ctx);
-                            _loadData();
-                          } on ApiException catch (e) {
-                            setModalState(() => submitting = false);
                             if (mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(e.message),
-                                  backgroundColor: NexColors.danger,
+                                const SnackBar(
+                                  content: Text('Leave application submitted'),
+                                  backgroundColor: NexColors.success,
                                 ),
                               );
                             }
+                            _loadData();
+                          } on ApiException catch (e) {
+                            if (ctx.mounted) {
+                              setModalState(() {
+                                submitting = false;
+                                sheetError = e.message;
+                              });
+                            }
+                          } catch (e) {
+                            if (ctx.mounted) {
+                              setModalState(() {
+                                submitting = false;
+                                sheetError = 'Failed to apply leave. Please try again.';
+                              });
+                            }
                           }
                         },
-                  child: Text(submitting ? 'Submitting...' : 'Submit Leave'),
+                  child: submitting
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('Submit Leave'),
                 ),
               ],
             ),

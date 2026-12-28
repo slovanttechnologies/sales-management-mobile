@@ -30,10 +30,17 @@ class SalesFlowService {
     return data is List ? List<Map<String, dynamic>>.from(data) : [];
   }
 
-  Future<List<Map<String, dynamic>>> getMyRequests({String? status}) async {
+  Future<List<Map<String, dynamic>>> getMyRequests({
+    String? status,
+    String? month,
+  }) async {
+    final params = <String, dynamic>{};
+    if (status != null && status != 'All') params['status'] = status;
+    if (month != null && month.trim().isNotEmpty) params['month'] = month.trim();
+
     final res = await _api.get(
       await _url('/requests/mine'),
-      queryParameters: status != null && status != 'All' ? {'status': status} : null,
+      queryParameters: params.isEmpty ? null : params,
     );
     final data = res['data'];
     return data is List ? List<Map<String, dynamic>>.from(data) : [];

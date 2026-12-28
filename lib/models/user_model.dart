@@ -57,6 +57,7 @@ class EmployeeModel {
   final String? branch;
   final String? emergencyContactName;
   final String? emergencyContactPhone;
+  final String? profileImage;
 
   const EmployeeModel({
     required this.id,
@@ -76,6 +77,7 @@ class EmployeeModel {
     this.branch,
     this.emergencyContactName,
     this.emergencyContactPhone,
+    this.profileImage,
   });
 
   factory EmployeeModel.fromJson(Map<String, dynamic> json) {
@@ -113,6 +115,11 @@ class EmployeeModel {
       emergencyContactPhone: (json['emergencyContactPhone'] ??
               json['emergency_contact_phone'])
           ?.toString(),
+      profileImage: (json['profileImage'] ??
+              json['profile_image'] ??
+              json['avatarUrl'] ??
+              json['avatar_url'])
+          ?.toString(),
     );
   }
 
@@ -134,6 +141,7 @@ class EmployeeModel {
         'branch': branch,
         'emergencyContactName': emergencyContactName,
         'emergencyContactPhone': emergencyContactPhone,
+        'profileImage': profileImage,
       };
 }
 

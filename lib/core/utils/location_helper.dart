@@ -23,7 +23,31 @@ class LocationHelper {
     isFallback: true,
   );
 
-  static Future<GeoPoint> getCurrentLocation() async {
+  static GeoPoint? _cachedPoint;
+  static DateTime? _cachedAt;
+
+  static Future<GeoPoint> getCurrentLocation({bool forceRefresh = false}) async {
+    if (!forceRefresh &&
+        _cachedPoint != null &&
+        _cachedAt != null &&
+        DateTime.now().difference(_cachedAt!).inSeconds < 30) {
+      return _cachedPoint!;
+    }
+
+    try {
+      final point = await _fetchWithTimeout().timeout(
+        const Duration(milliseconds: 2500),
+        onTimeout: () => _cachedPoint ?? defaultEmulatorPoint,
+      );
+      _cachedPoint = point;
+      _cachedAt = DateTime.now();
+      return point;
+    } catch (_) {
+      return _cachedPoint ?? defaultEmulatorPoint;
+    }
+  }
+
+  static Future<GeoPoint> _fetchWithTimeout() async {
     try {
       final serviceEnabled = await Geolocator.isLocationServiceEnabled();
       if (!serviceEnabled) {
@@ -55,7 +79,7 @@ class LocationHelper {
       final position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.medium,
-          timeLimit: Duration(seconds: 3),
+          timeLimit: Duration(seconds: 2),
         ),
       );
 

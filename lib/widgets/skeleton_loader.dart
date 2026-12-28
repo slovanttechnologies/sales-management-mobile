@@ -29,26 +29,10 @@ class _SkeletonShimmerState extends State<SkeletonShimmer>
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final baseColor = isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0);
-    final highlightColor =
-        isDark ? const Color(0xFF334155) : const Color(0xFFF8FAFC);
-
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (_, child) {
-        final slide = _controller.value * 2.0 - 0.5;
-        return ShaderMask(
-          blendMode: BlendMode.srcATop,
-          shaderCallback: (bounds) => LinearGradient(
-            begin: Alignment(-1.0 + slide * 2, 0),
-            end: Alignment(1.0 + slide * 2, 0),
-            colors: [baseColor, highlightColor, baseColor],
-            stops: const [0.1, 0.5, 0.9],
-          ).createShader(bounds),
-          child: child,
-        );
-      },
+    return FadeTransition(
+      opacity: Tween<double>(begin: 0.45, end: 0.95).animate(
+        CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
+      ),
       child: widget.child,
     );
   }

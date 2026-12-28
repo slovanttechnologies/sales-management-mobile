@@ -1,3 +1,5 @@
+import 'field_ops_models.dart';
+
 class DashboardModel {
   final String employeeName;
   final String employeeCode;
@@ -34,6 +36,10 @@ class DashboardModel {
   final int activeProducts;
   final int unreadNotificationsCount;
 
+  // Targets & Performance
+  final String targetPeriod;
+  final List<TargetAchievementItem> targetAchievements;
+
   const DashboardModel({
     required this.employeeName,
     required this.employeeCode,
@@ -59,6 +65,8 @@ class DashboardModel {
     required this.averageOrderValue,
     required this.activeProducts,
     required this.unreadNotificationsCount,
+    this.targetPeriod = '',
+    this.targetAchievements = const [],
   });
 
   factory DashboardModel.fromJson(Map<String, dynamic> json) {
@@ -95,6 +103,13 @@ class DashboardModel {
       averageOrderValue: _toDouble(monthly['averageOrderValue']),
       activeProducts: _toInt(catalog['activeProducts']),
       unreadNotificationsCount: _toInt(json['unreadNotificationsCount']),
+      targetPeriod: (json['targetPeriod'] ?? '').toString(),
+      targetAchievements: json['targetAchievements'] is List
+          ? (json['targetAchievements'] as List)
+              .whereType<Map<String, dynamic>>()
+              .map(TargetAchievementItem.fromJson)
+              .toList()
+          : const [],
     );
   }
 }
